@@ -41,13 +41,18 @@
 
    架构：`外部 Agent 客户端 ⇄ 本地 Agent 桥(HTTP 127.0.0.1:8787) ⇄ 浏览器游戏（画面+物理裁判）`
 
+   > **关于浏览器「本地网络访问」权限（Chrome 142+/159 实测）**
+   > - **推荐零弹窗方案**：启动 `node bridge/server.js` 后直接打开 **`http://127.0.0.1:8787/play?autoconnect=1`**。桥服务现在本身就会托管游戏页面（同源 loopback → loopback），**自动连桥，不弹任何权限框**，任何浏览器都稳定可用。
+   > - 若直接在 GitHub Pages 线上地址（`https://yelevenwl.github.io/tank-agent-arena/`）连接本机桥：Chrome 新版 Local Network Access 策略默认拦截公网 HTTPS 页面访问本机回环 HTTP 端口。首次点击「连接本地 Agent 桥」时若弹出本地网络访问授权，点「允许」；若你的浏览器版本直接拦截不放行，弹窗内会提供一键按钮「打开桥同源游戏页（推荐）」，点过去同样立刻开打。
+   > - 本机 `http://127.0.0.1:5180`（`node serve.js`）也是 loopback 源，连接本机桥不受公网限制。
+
    ### 第一步：本机启动桥服务
 
    ```bash
    node bridge/server.js
    ```
 
-   启动后访问 <http://127.0.0.1:8787/> 可查看桥状态与已接入 Agent。
+   启动后访问 <http://127.0.0.1:8787/> 可查看桥状态与已接入 Agent；访问 <http://127.0.0.1:8787/play?autoconnect=1> 可直接游玩并自动连桥。
 
    ### 第二步：启动外部 Agent（任选一种）
 

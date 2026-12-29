@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>坦克 Agent 大乱斗 · Tank Trouble × Multi-Agent</title>
   <meta name="description" content="类坦克动荡迷宫对战：弹射弹道、地雷伏击、道具争夺，支持接入豆包工作、WorkBuddy 等外部 Agent 或豆包大模型 API 进行人机大战。">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23050d14'/%3E%3Crect x='12' y='26' width='40' height='24' rx='6' fill='none' stroke='%235cf2e2' stroke-width='4'/%3E%3Ccircle cx='32' cy='38' r='8' fill='%235cf2e2'/%3E%3Crect x='29' y='8' width='6' height='24' fill='%235cf2e2'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="assets/css/style.css">
   <script defer src="assets/js/tactics.js"></script>
   <script defer src="assets/js/audio.js"></script>
@@ -173,6 +174,14 @@
         <button type="button" class="btn btn-primary" id="toggleBridgeBtn">连接本地 Agent 桥</button>
       </div>
       <p class="bridge-hint" id="bridgeStatusText">状态：未连接（不连接桥也可以正常玩内置 AI 或大模型 API 模式）</p>
+      <div class="bridge-open-tip" id="bridgeHintBox" hidden>
+        <b>一键免授权连接本机 Agent：</b>Chrome 新版「本地网络访问」策略会拦截公网网页直连本机端口。启动本机桥后，直接打开由桥本身托管的游戏页面即可自动连桥、无需弹窗授权：
+        <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+          <a class="btn btn-primary btn-mini" id="openLocalPlayLink" href="http://127.0.0.1:8787/play?autoconnect=1" target="_blank" rel="noopener">打开桥同源游戏页（推荐）▶</a>
+          <button type="button" class="btn btn-mini" id="grantBridgePermBtn">在此页授权连接</button>
+        </div>
+        <small style="display:block;margin-top:8px;color:var(--muted)">「在此页授权连接」会再次向浏览器申请本机网络访问权限，弹窗出现时请选择「允许」；若浏览器直接拒绝，请使用上方同源链接（效果完全相同）。</small>
+      </div>
 
       <div class="bridge-agents-box" id="bridgeAgentsBox">
         <p class="empty-tip">暂未检测到外部 Agent。接入后，对应名字的槽位会被自动接管。</p>
@@ -290,7 +299,10 @@
    - 根据 ascii 与坐标计算下一动作：move 范围 -1..1（正数沿当前 angle 前进、负数倒车）；turn 范围 -1..1（正数 angle 增大=顺时针右转、负数左转）；fire 布尔（开火，炮弹碰墙最多反弹 4 次，小心弹回来自伤！）；mine 布尔（在车尾放地雷，别放在自己脸上）。
    - 若 phase 不是 "playing"（例如倒计时 countdown 或结算），保持小动作等待下一回合。动作有 3.5 秒保鲜期，要持续循环发送。
 
-3. 完成后回复我一句：“豆包已就位，请去网页点击右上角「Agent 桥」→「连接本地 Agent 桥」，然后点开始对战。” 并持续保持驾驶循环运行直到我说停。</script>
+3. 打开游戏画面（重要）：
+   - 最省事免授权方式：如果本地有完整仓库（index.html 与 assets 目录在 server.js 上级目录），桥本身就托管游戏页面，直接用浏览器打开 http://127.0.0.1:8787/play?autoconnect=1&mode=trio&autostart=1 —— 自动连桥、自动开三方混战，无跨域与权限弹窗；若你有打开浏览器标签页的能力就直接帮我打开。
+   - 公网线上版 https://yelevenwl.github.io/tank-agent-arena/ 也能玩，但 Chrome 新版的「本地网络访问」策略可能拦截公网网页连接本机桥：需要用户在右上角「Agent 桥」里点击「连接本地 Agent 桥」，并在弹窗选「允许」；若浏览器不放行，就改用上面的 http://127.0.0.1:8787/play?autoconnect=1 地址。
+   - 完成后回复我一句：“豆包已就位，正在驾驶豆包位战车！” 并持续保持驾驶循环运行直到我说停。</script>
 
   <script type="text/plain" id="promptWorkBuddy">你是「WorkBuddy」，现在请你在电脑上接入坦克对战网页游戏《坦克 Agent 大乱斗》（类似坦克动荡），驾驶「WorkBuddy 位」坦克加入人机/机机混战。
 
@@ -310,6 +322,9 @@
    - 返回含 you（含 angle 弧度）、tanks（敌人）、bullets（含 vx,vy）、walls（0/1 墙矩阵）、tileSize、ascii 文本地图。
    - 动作说明：move∈[-1,1] 前进/倒车，turn∈[-1,1]（正数顺时针向右转、负数逆时针向左转），fire 开炮（炮弹撞墙最多反弹 4 次，谨防自伤），mine 布雷。持续循环发送保持控制，phase 非 playing 时发送空动作待机。
 
-3. 完成后告诉我：“WorkBuddy 已就位，请在网页右上角「Agent 桥」点击连接并开始对战。”</script>
+3. 打开游戏画面与回复：
+   - 若本地有完整仓库，直接打开桥同源托管页面 http://127.0.0.1:8787/play?autoconnect=1&mode=trio&autostart=1 （自动连桥免授权，可帮我直接在浏览器打开）。
+   - 若使用线上版 https://yelevenwl.github.io/tank-agent-arena/ ，需用户在右上角「Agent 桥」点击连接并对浏览器「本地网络访问」提示点「允许」；连不上就改用上面的 127.0.0.1:8787/play 地址。
+   - 完成后告诉我：“WorkBuddy 已就位，正在驾驶 WorkBuddy 位战车！” 并保持循环直到我说停。</script>
 </body>
 </html>

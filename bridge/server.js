@@ -8,6 +8,8 @@
 
 const http = require('http');
 const crypto = require('crypto');
+const fs = require('fs');
+const nodePath = require('path');
 
 const PORT = Number(process.env.PORT) || 8787;
 const SLOTS = ['doubao', 'workbuddy', 'custom'];
@@ -195,6 +197,43 @@ async function handleLlmProxy(body) {
   }
 }
 
+function sendHtml(res, status, html) {
+  res.writeHead(status, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': 'no-store'
+  });
+  res.end(html);
+}
+
+function serveGameFile(res, relPath) {
+  const cleanRel = relPath.replace(/^\/+/, '');
+  const candidates = [
+    nodePath.resolve(__dirname, '..', cleanRel),
+    nodePath.resolve(process.cwd(), cleanRel)
+  ];
+  const full = candidates.find((p) => fs.existsSync(p) && fs.statSync(p).isFile());
+  if (!full) return false;
+  const ext = nodePath.extname(full).toLowerCase();
+  const types = {
+    '.html': 'text/html; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.md': 'text/plain; charset=utf-8'
+  };
+  if (!types[ext]) return false;
+  res.writeHead(200, {
+    'Content-Type': types[ext],
+    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': 'no-cache'
+  });
+  res.end(fs.readFileSync(full));
+  return true;
+}
+
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://127.0.0.1:' + PORT);
   const path = u.pathname;
@@ -205,15 +244,35 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === 'GET' && (path === '/play' || path === '/play/' || path === '/index.html')) {
+      if (serveGameFile(res, 'index.html')) return;
+      sendHtml(res, 200, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2;url=https://yelevenwl.github.io/tank-agent-arena/">
+      <body style="background:#050d14;color:#d9f7f5;font-family:system-ui;padding:40px"><h1>本地未找到 index.html，正在跳转线上版…</h1>
+      <p>要启用本机同源免权限模式，请下载完整仓库到本地（而不是只下载 server.js）：</p>
+      <p><a style="color:#5cf2e2" href="https://github.com/YElevenwl/tank-agent-arena/archive/refs/heads/main.zip">下载完整仓库 ZIP</a> ·
+      <a style="color:#5cf2e2" href="https://yelevenwl.github.io/tank-agent-arena/">直接打开线上版</a></p></body>`);
+      return;
+    }
+
+    if (req.method === 'GET' && (path.startsWith('/assets/') || path === '/favicon.ico')) {
+      if (serveGameFile(res, path === '/favicon.ico' ? 'index.html' : path)) return;
+      send(res, 404, { ok: false, error: 'asset not found' });
+      return;
+    }
+
     if (req.method === 'GET' && path === '/') {
       const now = Date.now();
       const list = Array.from(state.agents.values()).map((a) =>
         `<li><b>${a.name}</b>（槽位 ${a.slot}）— ${now - a.lastSeen < 10000 ? '在线' : '离线'}，最近动作 ${now - a.lastActionAt}ms 前</li>`
       ).join('') || '<li>暂无 Agent 接入</li>';
-      send(res, 200, `<!doctype html><meta charset="utf-8"><title>Tank Agent Bridge</title>
-      <body style="background:#050d14;color:#d9f7f5;font-family:system-ui;padding:40px">
+      sendHtml(res, 200, `<!doctype html><meta charset="utf-8"><title>Tank Agent Bridge</title>
+      <body style="background:#050d14;color:#d9f7f5;font-family:system-ui,sans-serif;padding:36px;line-height:1.6;max-width:760px;margin:0 auto">
       <h1>Tank Agent Bridge 运行中</h1>
-      <p>端口 ${PORT} ｜ 浏览器画面同步：${now - state.lastBrowserSync < 3000 ? '已连接' : '未连接（请在网页点击连接 Agent 桥）'}</p>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;margin:20px 0">
+        <a href="/play?autoconnect=1" style="background:#5cf2e2;color:#041013;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:700">进入游戏（同源自动连桥 · 免权限）▶</a>
+        <a href="https://yelevenwl.github.io/tank-agent-arena/" style="border:1px solid #245;background:#091c26;color:#d9f7f5;padding:12px 18px;border-radius:8px;text-decoration:none">打开 GitHub Pages 线上版 ↗</a>
+      </div>
+      <p>端口 ${PORT} ｜ 浏览器画面同步：${now - state.lastBrowserSync < 3000 ? '已连接' : '未连接（打开游戏后自动同步）'}</p>
       <h3>已接入 Agent</h3><ul>${list}</ul>
       <p>接口：<code>POST /api/join</code>、<code>POST /api/step</code>、<code>GET /api/observe</code>、<code>POST /api/action</code></p>
       </body>`);
@@ -324,7 +383,8 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log('========================================================');
   console.log('  Tank Agent Bridge 已启动');
   console.log(`  地址: http://127.0.0.1:${PORT}`);
-  console.log('  网页端：点击右上角「Agent 桥」→「连接本地 Agent 桥」');
+  console.log(`  推荐游戏入口（同源免授权）: http://127.0.0.1:${PORT}/play?autoconnect=1`);
+  console.log('  也可打开 GitHub Pages 版并点「Agent 桥」连接');
   console.log('  启动豆包工作脚本：  node agents/run-doubao.js');
   console.log('  启动 WorkBuddy 脚本： node agents/run-workbuddy.js');
   console.log('========================================================');

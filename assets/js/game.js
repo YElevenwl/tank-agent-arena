@@ -690,9 +690,16 @@
     if (status) {
       status.textContent = isLive
         ? `状态：已连接 ${bridge.url}，画面同步中。外部 Agent 最近动作在 3 秒内会自动接管对应槽位。`
-        : (bridge.enabled ? '状态：正在尝试连接桥（请确认已运行 node bridge/server.js）…' : '状态：未连接（不连接桥也可以正常玩内置 AI 或大模型 API 模式）');
+        : (bridge.enabled ? '状态：正在尝试连接桥（若浏览器弹出「本地网络访问」权限请点击「允许」；或运行 node bridge/server.js）…' : '状态：未连接（不连接桥也可以正常玩内置 AI 或大模型 API 模式）');
     }
     if (toggleBtn) toggleBtn.textContent = bridge.enabled ? '断开本地 Agent 桥' : '连接本地 Agent 桥';
+
+    const hintBox = $('bridgeHintBox');
+    if (hintBox) {
+      hintBox.hidden = !(bridge.enabled && !bridge.online);
+      const playLink = $('openLocalPlayLink');
+      if (playLink) playLink.href = bridge.url + '/play?autoconnect=1';
+    }
 
     const box = $('bridgeAgentsBox');
     if (box) {
@@ -1461,6 +1468,12 @@
     setBridgeEnabled(!bridge.enabled);
   });
 
+  $('grantBridgePermBtn').addEventListener('click', () => {
+    Audio().click();
+    if (!bridge.enabled) setBridgeEnabled(true);
+    else bridgeSyncOnce();
+  });
+
   $('bridgeStartGameBtn').addEventListener('click', () => {
     if (!bridge.enabled) setBridgeEnabled(true);
     G.mode = 'trio';
@@ -1625,7 +1638,14 @@
     $('modeGrid').querySelectorAll('.mode-card').forEach((b) => b.classList.toggle('is-active', b.dataset.mode === G.mode));
     preparePreview();
   }
-  if (params.get('bridge') === '1') setBridgeEnabled(true);
+  if (location.pathname.indexOf('/play') === 0 && location.hostname !== 'yelevenwl.github.io') {
+    // 由本地桥同源托管：桥地址即当前源，直接免授权自动连接
+    bridge.url = location.origin;
+    $('bridgeUrlInput').value = bridge.url;
+    setBridgeEnabled(true);
+  } else if (params.get('bridge') === '1') {
+    setBridgeEnabled(true);
+  }
   if (params.get('autostart') === '1') startMatch();
 
   // 测试钩子

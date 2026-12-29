@@ -18,4 +18,7 @@
    - 返回含 you（含 angle 弧度）、tanks（敌人）、bullets（含 vx,vy）、walls（0/1 墙矩阵）、tileSize、ascii 文本地图。
    - 动作说明：move∈[-1,1] 前进/倒车，turn∈[-1,1]（正数顺时针向右转、负数逆时针向左转），fire 开炮（炮弹撞墙最多反弹 4 次，谨防自伤），mine 布雷。持续循环发送保持控制，phase 非 playing 时发送空动作待机。
 
-3. 完成后告诉我：“WorkBuddy 已就位，请在网页右上角「Agent 桥」点击连接并开始对战。”
+3. 打开游戏画面与回复：
+   - 若本地有完整仓库，直接打开桥同源托管页面 http://127.0.0.1:8787/play?autoconnect=1&mode=trio&autostart=1 （自动连桥免授权，可帮我直接在浏览器打开）。
+   - 若使用线上版 https://yelevenwl.github.io/tank-agent-arena/ ，需用户在右上角「Agent 桥」点击连接并对浏览器「本地网络访问」提示点「允许」；连不上就改用上面的 127.0.0.1:8787/play 地址。
+   - 完成后告诉我：“WorkBuddy 已就位，正在驾驶 WorkBuddy 位战车！” 并保持循环直到我说停。
