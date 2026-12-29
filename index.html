@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>坦克 Agent 大乱斗 · Tank Trouble × Multi-Agent</title>
+  <meta name="description" content="类坦克动荡迷宫对战：弹射弹道、地雷伏击、道具争夺，支持接入豆包工作、WorkBuddy 等外部 Agent 或豆包大模型 API 进行人机大战。">
+  <link rel="stylesheet" href="assets/css/style.css">
+  <script defer src="assets/js/tactics.js"></script>
+  <script defer src="assets/js/audio.js"></script>
+  <script defer src="assets/js/game.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">▣</span>
+      <div>
+        <h1>坦克 Agent 大乱斗</h1>
+        <p>TANK TROUBLE × MULTI-AGENT ARENA</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button type="button" class="hud-btn bridge-btn" id="bridgeBtn"><i class="dot" id="bridgeDot"></i><span id="bridgeBtnText">Agent 桥 · 未连接</span></button>
+      <button type="button" class="hud-btn" id="llmBtn">大模型 API</button>
+      <button type="button" class="hud-btn" id="soundBtn">音效 开</button>
+      <button type="button" class="hud-btn accent" id="lobbyBtn">大厅 / 开局</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="arena-wrap">
+      <div class="canvas-shell">
+        <canvas id="gameCanvas"></canvas>
+        <div class="center-banner" id="centerBanner" hidden>
+          <div class="banner-inner" id="bannerInner"></div>
+        </div>
+        <div class="paused-mask" id="pauseMask" hidden>
+          <div class="paused-card">
+            <p>PAUSED</p>
+            <h2>已暂停</h2>
+            <button type="button" class="btn btn-primary" id="resumeBtn">继续战斗 ▶</button>
+            <button type="button" class="btn btn-ghost" id="pauseLobbyBtn">返回大厅</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 移动端触控板 -->
+      <div class="touch-pad" id="touchPad" aria-label="触屏操作">
+        <div class="tp-dpad">
+          <button type="button" data-key="up" aria-label="前进">▲</button>
+          <div class="tp-row">
+            <button type="button" data-key="left" aria-label="左转">◀</button>
+            <button type="button" data-key="down" aria-label="后退">▼</button>
+            <button type="button" data-key="right" aria-label="右转">▶</button>
+          </div>
+        </div>
+        <div class="tp-fire">
+          <button type="button" class="tp-mine" data-key="mine">地雷</button>
+          <button type="button" class="tp-shoot" data-key="fire">开火</button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="sidebar">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>战场记分牌</h2>
+          <span id="matchInfo">目标 3 胜</span>
+        </div>
+        <div class="score-list" id="scoreboard"></div>
+      </div>
+
+      <div class="panel feed-panel">
+        <div class="panel-head">
+          <h2>战术与接入播报</h2>
+          <span class="live-tag"><i></i>LIVE</span>
+        </div>
+        <ul class="feed" id="feed"></ul>
+      </div>
+
+      <div class="panel keys-panel">
+        <div class="panel-head"><h2>键位（坦克动荡经典操作）</h2></div>
+        <div class="keys-grid">
+          <span><kbd>W</kbd><kbd>S</kbd> 前进 / 倒车</span>
+          <span><kbd>A</kbd><kbd>D</kbd> 左转 / 右转</span>
+          <span><kbd>Space</kbd> / <kbd>J</kbd> 开炮（弹射！）</span>
+          <span><kbd>E</kbd> 放置地雷</span>
+          <span><kbd>P</kbd> 暂停 · <kbd>R</kbd> 下一局</span>
+          <span>也支持方向键移动 + <kbd>Enter</kbd> 开炮</span>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- 大厅 -->
+  <div class="modal-backdrop" id="lobbyModal">
+    <div class="modal">
+      <p class="kicker">MULTI-AGENT TANK ARENA</p>
+      <h2 class="modal-title">坦克 Agent 大乱斗</h2>
+      <p class="modal-lead">迷宫每局随机重排，炮弹撞墙弹射、可反弹杀敌也会伤到自己。你可以单挑智能体，也可以让 <b>豆包</b>、<b>WorkBuddy</b> 上桌和你三方混战。</p>
+
+      <h3 class="sec-title">1. 选择对战模式</h3>
+      <div class="mode-grid" id="modeGrid">
+        <button type="button" class="mode-card is-active" data-mode="duel">
+          <b>1v1 人机大战</b>
+          <span>你 vs 豆包战车</span>
+        </button>
+        <button type="button" class="mode-card" data-mode="trio">
+          <b>三方混战</b>
+          <span>你 + 豆包 + WorkBuddy</span>
+        </button>
+        <button type="button" class="mode-card" data-mode="quad">
+          <b>四方大乱斗</b>
+          <span>再加一辆外援 Agent 战车</span>
+        </button>
+        <button type="button" class="mode-card" data-mode="watch">
+          <b>观战：机机对决</b>
+          <span>豆包 vs WorkBuddy vs 外援</span>
+        </button>
+      </div>
+
+      <div class="row-opts">
+        <label>目标胜场
+          <select id="targetWinsSel">
+            <option value="3">3 胜（快节奏）</option>
+            <option value="5" selected>5 胜（标准）</option>
+            <option value="7">7 胜（持久战）</option>
+          </select>
+        </label>
+        <label class="auto-bridge">
+          <input type="checkbox" id="autoBridgeChk"> 自动连接本地 Agent 桥（127.0.0.1:8787）
+        </label>
+      </div>
+
+      <h3 class="sec-title">2. 谁来驾驶 Agent 战车？</h3>
+      <div class="driver-box">
+        <div class="driver-line">
+          <span class="dot-swatch" style="background:#ff6b4a"></span><b>豆包位</b>
+          <span id="doubaoModeText" class="driver-status">自动：内置战术 AI（外部 Agent 接入时自动接管）</span>
+        </div>
+        <div class="driver-line">
+          <span class="dot-swatch" style="background:#9b8dff"></span><b>WorkBuddy 位</b>
+          <span id="wbModeText" class="driver-status">自动：内置战术 AI（外部 Agent 接入时自动接管）</span>
+        </div>
+        <div class="driver-actions">
+          <button type="button" class="btn btn-mini" id="openBridgeFromLobby">接入豆包工作 / WorkBuddy 客户端</button>
+          <button type="button" class="btn btn-mini" id="openLlmFromLobby">用豆包大模型 API 实时决策</button>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-primary btn-lg" id="startMatchBtn">开始对战 ▶</button>
+        <button type="button" class="btn btn-ghost" id="lobbyCloseBtn">先看看战场</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Agent 桥面板 -->
+  <div class="modal-backdrop" id="bridgeModal" hidden>
+    <div class="modal">
+      <div class="modal-top">
+        <div>
+          <p class="kicker">LOCAL AGENT BRIDGE</p>
+          <h2 class="modal-title-sm">接入外部 Agent（豆包工作 / WorkBuddy）</h2>
+        </div>
+        <button type="button" class="close-x" data-close="bridgeModal" aria-label="关闭">✕</button>
+      </div>
+
+      <p class="modal-lead">纯网页无法直接启动你电脑上的程序，所以桥接分两边：本机运行桥服务，外部 Agent 往桥里发送操作指令，网页负责画面与裁判（物理规则完全本地执行）。</p>
+
+      <div class="bridge-status-row">
+        <input type="text" id="bridgeUrlInput" value="http://127.0.0.1:8787" spellcheck="false" aria-label="桥服务地址">
+        <button type="button" class="btn btn-primary" id="toggleBridgeBtn">连接本地 Agent 桥</button>
+      </div>
+      <p class="bridge-hint" id="bridgeStatusText">状态：未连接（不连接桥也可以正常玩内置 AI 或大模型 API 模式）</p>
+
+      <div class="bridge-agents-box" id="bridgeAgentsBox">
+        <p class="empty-tip">暂未检测到外部 Agent。接入后，对应名字的槽位会被自动接管。</p>
+      </div>
+
+      <h3 class="sec-title">方式 A：一键运行配套 Agent 脚本（最稳定）</h3>
+      <div class="code-block"><code># 终端 1：启动桥（保持窗口开着）<br>node bridge/server.js<br><br># 终端 2：启动豆包工作 / WorkBuddy 驾驶脚本（可各开一个）<br>node agents/run-doubao.js<br>node agents/run-workbuddy.js</code>
+        <button type="button" class="btn btn-mini copy-btn" data-copy-cmd="node bridge/server.js">复制桥启动命令</button>
+      </div>
+      <p class="muted-tip">脚本会自动联网加载战术模块，也可以单独下载 <a href="agents/run-agent.js" download>run-agent.js</a> 后运行 <code>node run-agent.js --name "豆包工作"</code>。下载桥服务：<a href="bridge/server.js" download>bridge/server.js</a></p>
+
+      <h3 class="sec-title">方式 B：把任务交给豆包工作 / WorkBuddy 客户端本身</h3>
+      <p class="muted-tip">把下面两段提示词分别粘贴进「豆包工作」和「WorkBuddy」的对话框，它们会自己启动桥并驾驶战车：</p>
+      <div class="prompt-cards">
+        <div class="prompt-card">
+          <b style="color:#ff8b6e">给「豆包工作」</b>
+          <p>让它在本机启动桥、运行或亲自循环调用 /api/step 驾驶豆包位战车。</p>
+          <button type="button" class="btn btn-mini" id="copyPromptDoubao">复制豆包工作接入提示词</button>
+        </div>
+        <div class="prompt-card">
+          <b style="color:#b4a8ff">给「WorkBuddy」</b>
+          <p>让它接管 WorkBuddy 位战车，与你和豆包三方混战。</p>
+          <button type="button" class="btn btn-mini" id="copyPromptWorkBuddy">复制 WorkBuddy 接入提示词</button>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-primary" id="bridgeStartGameBtn">连接并进入三方混战 ▶</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 大模型设置 -->
+  <div class="modal-backdrop" id="llmModal" hidden>
+    <div class="modal">
+      <div class="modal-top">
+        <div>
+          <p class="kicker">LLM TACTICAL BRAIN</p>
+          <h2 class="modal-title-sm">大模型 API 实时决策</h2>
+        </div>
+        <button type="button" class="close-x" data-close="llmModal" aria-label="关闭">✕</button>
+      </div>
+      <p class="modal-lead">填入 API 后，大模型每隔几秒阅读 ASCII 战场地图并下达战术（强攻 / 侧翼 / 守点 / 抢装备 / 撤退），本地战术控制器负责毫秒级转向、弹道计算与避弹执行。</p>
+
+      <div class="preset-row">
+        <button type="button" class="btn btn-mini preset-btn" data-preset="ark">豆包 · 火山方舟</button>
+        <button type="button" class="btn btn-mini preset-btn" data-preset="deepseek">DeepSeek</button>
+        <button type="button" class="btn btn-mini preset-btn" data-preset="custom">自定义 OpenAI 兼容接口</button>
+      </div>
+
+      <div class="form-grid">
+        <label class="full">API 地址（Chat Completions）
+          <input type="text" id="llmUrl" placeholder="https://ark.cn-beijing.volces.com/api/v3/chat/completions" spellcheck="false">
+        </label>
+        <label>模型名或火山推理接入点 ID
+          <input type="text" id="llmModel" placeholder="例如 ep-xxxxxxxx 或 doubao-seed-1-6-flash" spellcheck="false">
+        </label>
+        <label>API Key
+          <input type="password" id="llmKey" placeholder="sk-... / Ark API Key" spellcheck="false">
+        </label>
+        <label>决策间隔（毫秒）
+          <input type="number" id="llmInterval" value="2800" min="1200" max="10000" step="200">
+        </label>
+        <label class="chk-label"><input type="checkbox" id="llmRemember"> 在本浏览器记住密钥</label>
+        <label class="chk-label full"><input type="checkbox" id="llmForDoubao" checked> 让「豆包位」由该模型实时决策</label>
+        <label class="chk-label full"><input type="checkbox" id="llmForWb"> 让「WorkBuddy 位」也由该模型决策</label>
+      </div>
+
+      <p class="bridge-hint" id="llmTestResult">提示：开启本地 Agent 桥时会由本机 Node 桥代为请求 API（无浏览器跨域限制）；未开桥时浏览器直连（需服务商允许 CORS）。</p>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-primary" id="saveLlmBtn">保存并启用</button>
+        <button type="button" class="btn btn-ghost" id="testLlmBtn">测试连通性</button>
+        <button type="button" class="btn btn-ghost" id="clearLlmBtn">关闭大模型模式</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 全场结算 -->
+  <div class="modal-backdrop" id="resultModal" hidden>
+    <div class="modal">
+      <p class="kicker">MATCH COMPLETE</p>
+      <h2 class="modal-title" id="resultTitle">冠军诞生</h2>
+      <p class="modal-lead" id="resultSub"></p>
+      <div class="result-table" id="resultTable"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-primary btn-lg" id="rematchBtn">再来一场 ↻</button>
+        <button type="button" class="btn btn-ghost" id="resultLobbyBtn">返回大厅改配置</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-tip" id="toastTip" hidden></div>
+
+  <!-- 可一键复制的客户端接入提示词 -->
+  <script type="text/plain" id="promptDoubao">你是「豆包」，现在请你在电脑上接入一个坦克对战网页游戏《坦克 Agent 大乱斗》（类似坦克动荡），亲自或驱动脚本操控「豆包位」坦克，与人类玩家大战。
+
+【目标与协作】
+游戏画面运行在浏览器里（地址：https://yelevenwl.github.io/tank-agent-arena/ 或本机 http://127.0.0.1:5180 ）。本机有一个 HTTP「Agent 桥」负责转发你的操作，浏览器负责物理碰撞与画面。请按下面步骤执行：
+
+1. 检查本机桥是否在运行：请求 GET http://127.0.0.1:8787/health 。若不通：
+   - 如果本机已有仓库文件 D:\1WORKSPACE\tankarena\bridge\server.js ，后台启动： node "D:\1WORKSPACE\tankarena\bridge\server.js"
+   - 若没有该文件，先从 https://raw.githubusercontent.com/YElevenwl/tank-agent-arena/main/bridge/server.js 下载到一个目录（例如 ./tank-bridge/server.js），然后后台运行 node server.js （保持进程常驻，不要结束后台任务）。
+
+2. 驾驶坦克（二选一，默认用方案 A 快速参战）：
+   【方案 A：运行配套战术驾驶脚本】
+   - 若本机有 D:\1WORKSPACE\tankarena\agents\run-doubao.js ，后台运行： node "D:\1WORKSPACE\tankarena\agents\run-doubao.js"
+   - 若没有本地文件，下载 https://raw.githubusercontent.com/YElevenwl/tank-agent-arena/main/agents/run-agent.js 保存为 run-agent.js ，后台运行： node run-agent.js --name "豆包工作" --style aggressive
+   脚本内置迷宫寻路、弹道预判与避弹，会自动循环连接桥。
+
+   【方案 B：由你（大模型）亲自每秒多次决策】
+   - 首次调用 POST http://127.0.0.1:8787/api/join ，Header Content-Type: application/json ，body: {"name":"豆包工作","slot":"doubao"} → 记下返回的 id、token、slot。
+   - 之后每 200~350ms 循环调用 POST http://127.0.0.1:8787/api/step ，body 为 {"id":"你的id","token":"你的token","action":{"move":0,"turn":0,"fire":false,"mine":false}} 。
+   - 返回 JSON 包含：you（你的 x,y,angle 弧度,cooldown,ammo,alive,shield）、tanks（敌方数组）、bullets（子弹 x,y,vx,vy）、mines、pickups、walls（二维 0/1 墙数组）、tileSize（每格像素）、ascii（文本地图，#墙 .空地 Y人类 D你 W对手）。
+   - 根据 ascii 与坐标计算下一动作：move 范围 -1..1（正数沿当前 angle 前进、负数倒车）；turn 范围 -1..1（正数 angle 增大=顺时针右转、负数左转）；fire 布尔（开火，炮弹碰墙最多反弹 4 次，小心弹回来自伤！）；mine 布尔（在车尾放地雷，别放在自己脸上）。
+   - 若 phase 不是 "playing"（例如倒计时 countdown 或结算），保持小动作等待下一回合。动作有 3.5 秒保鲜期，要持续循环发送。
+
+3. 完成后回复我一句：“豆包已就位，请去网页点击右上角「Agent 桥」→「连接本地 Agent 桥」，然后点开始对战。” 并持续保持驾驶循环运行直到我说停。</script>
+
+  <script type="text/plain" id="promptWorkBuddy">你是「WorkBuddy」，现在请你在电脑上接入坦克对战网页游戏《坦克 Agent 大乱斗》（类似坦克动荡），驾驶「WorkBuddy 位」坦克加入人机/机机混战。
+
+【操作步骤】
+1. 检查桥服务：GET http://127.0.0.1:8787/health 。如果不通：
+   - 本地已有文件则后台运行： node "D:\1WORKSPACE\tankarena\bridge\server.js"
+   - 否则先下载 https://raw.githubusercontent.com/YElevenwl/tank-agent-arena/main/bridge/server.js 到本地，后台执行 node server.js 并保持运行。
+
+2. 接管战车（推荐方案 A）：
+   【方案 A：运行配套战术脚本】
+   - 本地已有文件则后台运行： node "D:\1WORKSPACE\tankarena\agents\run-workbuddy.js"
+   - 否则下载 https://raw.githubusercontent.com/YElevenwl/tank-agent-arena/main/agents/run-agent.js 为 run-agent.js ，后台运行： node run-agent.js --name "WorkBuddy" --slot workbuddy --style tactical
+
+   【方案 B：由你亲自决策循环】
+   - POST http://127.0.0.1:8787/api/join ，JSON body {"name":"WorkBuddy","slot":"workbuddy"} 获取 id 与 token。
+   - 每 200~350ms 循环 POST http://127.0.0.1:8787/api/step ，body {"id":"...","token":"...","action":{"move":0,"turn":0,"fire":false,"mine":false}} 。
+   - 返回含 you（含 angle 弧度）、tanks（敌人）、bullets（含 vx,vy）、walls（0/1 墙矩阵）、tileSize、ascii 文本地图。
+   - 动作说明：move∈[-1,1] 前进/倒车，turn∈[-1,1]（正数顺时针向右转、负数逆时针向左转），fire 开炮（炮弹撞墙最多反弹 4 次，谨防自伤），mine 布雷。持续循环发送保持控制，phase 非 playing 时发送空动作待机。
+
+3. 完成后告诉我：“WorkBuddy 已就位，请在网页右上角「Agent 桥」点击连接并开始对战。”</script>
+</body>
+</html>
