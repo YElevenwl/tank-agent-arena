@@ -15,8 +15,8 @@
    【方案 B：由你亲自决策循环】
    - POST http://127.0.0.1:8787/api/join ，JSON body {"name":"WorkBuddy","slot":"workbuddy"} 获取 id 与 token。
    - 每 200~350ms 循环 POST http://127.0.0.1:8787/api/step ，body {"id":"...","token":"...","action":{"move":0,"turn":0,"fire":false,"mine":false}} 。
-   - 返回含 you（含 angle 弧度）、tanks（敌人）、bullets（含 vx,vy）、walls（0/1 墙矩阵）、tileSize、ascii 文本地图。
-   - 动作说明：move∈[-1,1] 前进/倒车，turn∈[-1,1]（正数顺时针向右转、负数逆时针向左转），fire 开炮（炮弹撞墙最多反弹 4 次，谨防自伤），mine 布雷。持续循环发送保持控制，phase 非 playing 时发送空动作待机。
+   - 返回含 you（含 angle 弧度）、tanks（敌人）、bullets（含 vx,vy）、obstacles（精确墙矩形 {x,y,w,h}，薄墙厚 12px）、arena（场地宽高）、walls/tileSize/ascii（44px 粗网格概览图）。
+   - 动作说明：move∈[-1,1] 前进/倒车，turn∈[-1,1]（正数顺时针向右转、负数逆时针向左转），fire 开炮（炮弹撞墙最多反弹 8 次，谨防自伤），mine 布雷。持续循环发送保持控制，phase 非 playing 时发送空动作待机。
 
 3. 打开游戏画面与回复：
    - 若本地有完整仓库，直接打开桥同源托管页面 http://127.0.0.1:8787/play?autoconnect=1&mode=trio&autostart=1 （自动连桥免授权，可帮我直接在浏览器打开）。

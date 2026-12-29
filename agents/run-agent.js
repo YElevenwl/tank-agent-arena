@@ -64,8 +64,11 @@ async function main() {
       let action = { move: 0, turn: 0.25, fire: false, mine: false };
       const obs = await post('/api/step', { id, token, action });
 
-      if (obs.ok && obs.phase === 'playing' && obs.you && obs.walls) {
+      if (obs.ok && obs.phase === 'playing' && obs.you && (obs.obstacles || obs.walls)) {
         const decision = T.computeBotAction({
+          obstacles: obs.obstacles || undefined,
+          width: obs.arena ? obs.arena.w : undefined,
+          height: obs.arena ? obs.arena.h : undefined,
           walls: obs.walls,
           gw: obs.gw,
           gh: obs.gh,

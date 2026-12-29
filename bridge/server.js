@@ -143,8 +143,20 @@ function observationFor(agent) {
     gw: snap.gw,
     gh: snap.gh,
     tileSize: snap.tileSize,
+    obstacles: snap.obstacles || null,
+    arena: snap.arena || { w: 1320, h: 880, maxBounces: 8 },
     ascii: buildAscii(snap),
-    legend: { '#': '墙', '.': '空地', Y: '人类玩家', D: '豆包位', W: 'WorkBuddy位', A: '其他坦克', '*': '子弹', o: '地雷', '+': '道具' }
+    legend: {
+      '#': '墙（ascii 为粗网格概览，精确墙见 obstacles {x,y,w,h}）',
+      '.': '空地',
+      Y: '人类玩家',
+      D: '豆包位',
+      W: 'WorkBuddy位',
+      A: '其他坦克',
+      '*': '子弹',
+      o: '地雷',
+      '+': '道具'
+    }
   };
 }
 
@@ -283,7 +295,7 @@ const server = http.createServer(async (req, res) => {
       send(res, 200, {
         ok: true,
         service: 'tank-agent-bridge',
-        version: '1.0.0',
+        version: '1.1.0',
         browserConnected: Date.now() - state.lastBrowserSync < 3000,
         agents: Array.from(state.agents.values()).map(publicAgent)
       });

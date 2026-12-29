@@ -7,24 +7,30 @@
   const canvas = document.getElementById('gameCanvas');
   const ctx = canvas.getContext('2d');
 
-  const MC = 11;
-  const MR = 8;
-  const GW = MC * 2 + 1; // 23
-  const GH = MR * 2 + 1; // 17
-  const TS = 52;
-  const W = GW * TS;     // 1196
-  const H = GH * TS;     // 884
-  const TANK_R = 17;
+  const ROOM = 220;
+  const COLS = 6;
+  const ROWS = 4;
+  const W = COLS * ROOM;     // 1320
+  const H = ROWS * ROOM;     // 880
+  const WALL_T = 12;
+  const BORDER_T = 18;
+  const DOOR_W = 126;
+  const BAR_LEN = 36;
+  const TANK_R = 16;
+  const MAX_BOUNCES = 8;
+  const BULLET_SPEED = 560;
+  const OV_TS = 44;
   const ROUND_SECONDS = 60;
 
   let dpr = 1;
+  let arenaLayer = null;
   function resizeCanvas() {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.floor(W * dpr);
     canvas.height = Math.floor(H * dpr);
   }
   resizeCanvas();
-  window.addEventListener('resize', resizeCanvas);
+  window.addEventListener('resize', () => { resizeCanvas(); buildArenaLayer(); });
 
   const $ = (id) => document.getElementById(id);
 
@@ -55,6 +61,10 @@
     roundWinner: null,
     suddenT: 1,
     walls: [],
+    obstacles: [],
+    nav: null,
+    overview: null,
+    maxBounceSeen: 0,
     tanks: [],
     bullets: [],
     mines: [],
@@ -92,56 +102,149 @@
   /* ---------------- 工具 ---------------- */
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 
-  function genMaze() {
-    const walls = Array.from({ length: GH }, () => new Array(GW).fill(1));
-    const visited = Array.from({ length: MR }, () => new Array(MC).fill(false));
-    const stack = [[0, 0]];
-    visited[0][0] = true;
-    walls[1][1] = 0;
+  // 开阔宽大厅 + 薄墙：房间 220×220，墙体仅 12px 厚，门洞净宽 126px，任何通道净宽 >= 82px
+  function genArena() {
+    const rects = [
+      { x: 0, y: 0, w: W, h: BORDER_T },
+      { x: 0, y: H - BORDER_T, w: W, h: BORDER_T },
+      { x: 0, y: 0, w: BORDER_T, h: H },
+      { x: W - BORDER_T, y: 0, w: BORDER_T, h: H }
+    ];
 
-    while (stack.length) {
-      const [cx, cy] = stack[stack.length - 1];
-      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dy]) => {
-        const nx = cx + dx;
-        const ny = cy + dy;
-        return nx >= 0 && ny >= 0 && nx < MC && ny < MR && !visited[ny][nx];
-      });
-      if (!dirs.length) { stack.pop(); continue; }
-      const [dx, dy] = dirs[Math.floor(Math.random() * dirs.length)];
-      const nx = cx + dx;
-      const ny = cy + dy;
-      visited[ny][nx] = true;
-      walls[cy * 2 + 1 + dy][cx * 2 + 1 + dx] = 0;
-      walls[ny * 2 + 1][nx * 2 + 1] = 0;
-      stack.push([nx, ny]);
-    }
+    const edges = [];
+    const nodeId = (c, r) => r * COLS + c;
+    const adj = Array.from({ length: COLS * ROWS }, () => []);
 
-    // 打通一部分内墙形成环路，接近坦克动荡的对战空间感
-    for (let ty = 1; ty < GH - 1; ty += 1) {
-      for (let tx = 1; tx < GW - 1; tx += 1) {
-        if (!((tx % 2 === 0 && ty % 2 === 1) || (tx % 2 === 1 && ty % 2 === 0))) continue;
-        if (walls[ty][tx] === 1 && Math.random() < 0.26) walls[ty][tx] = 0;
+    // 竖向房间分隔线 c=1..COLS-1，行 r=0..ROWS-1
+    for (let c = 1; c < COLS; c += 1) {
+      for (let r = 0; r < ROWS; r += 1) {
+        const e = { vertical: true, pos: c * ROOM, start: r * ROOM, len: ROOM, a: nodeId(c - 1, r), b: nodeId(c, r), tree: false };
+        edges.push(e);
+        adj[e.a].push({ to: e.b, edge: e });
+        adj[e.b].push({ to: e.a, edge: e });
       }
     }
-    return walls;
+    // 横向房间分隔线 r=1..ROWS-1，列 c=0..COLS-1
+    for (let r = 1; r < ROWS; r += 1) {
+      for (let c = 0; c < COLS; c += 1) {
+        const e = { vertical: false, pos: r * ROOM, start: c * ROOM, len: ROOM, a: nodeId(c, r - 1), b: nodeId(c, r), tree: false };
+        edges.push(e);
+        adj[e.a].push({ to: e.b, edge: e });
+        adj[e.b].push({ to: e.a, edge: e });
+      }
+    }
+
+    // 随机生成树保证 24 个大厅全部连通，且树边全部敞开或超宽门洞
+    const seen = new Array(COLS * ROWS).fill(false);
+    const startNode = Math.floor(Math.random() * COLS * ROWS);
+    seen[startNode] = true;
+    const stack = [startNode];
+    while (stack.length) {
+      const cur = stack[stack.length - 1];
+      const options = adj[cur].filter((x) => !seen[x.to]);
+      if (!options.length) { stack.pop(); continue; }
+      const pick = options[Math.floor(Math.random() * options.length)];
+      pick.edge.tree = true;
+      seen[pick.to] = true;
+      stack.push(pick.to);
+    }
+
+    const addSeg = (vertical, pos, start, len) => {
+      if (len <= 0.5) return;
+      if (vertical) rects.push({ x: pos - WALL_T / 2, y: start, w: WALL_T, h: len });
+      else rects.push({ x: start, y: pos - WALL_T / 2, w: len, h: WALL_T });
+    };
+
+    for (const e of edges) {
+      const r = Math.random();
+      let kind;
+      if (e.tree) kind = r < 0.44 ? 'open' : 'door';
+      else kind = r < 0.24 ? 'open' : r < 0.68 ? 'door' : r < 0.91 ? 'bar' : 'solid';
+
+      if (kind === 'open') continue;
+      if (kind === 'solid') { addSeg(e.vertical, e.pos, e.start, e.len); continue; }
+      // 从外框内沿起算有效跨度，保证贴外框的短墙外侧同样留出 >=83px 净宽
+      const innerStart = Math.max(e.start, BORDER_T);
+      const innerEnd = Math.min(e.start + e.len, (e.vertical ? H : W) - BORDER_T);
+      const span = innerEnd - innerStart;
+      if (kind === 'door') {
+        const stub = (span - DOOR_W) / 2;
+        addSeg(e.vertical, e.pos, innerStart, stub);
+        addSeg(e.vertical, e.pos, innerEnd - stub, stub);
+      } else {
+        addSeg(e.vertical, e.pos, innerStart + (span - BAR_LEN) / 2, BAR_LEN);
+      }
+    }
+
+    // 少量房间放小块掩体（按两侧墙内沿定位并限尺寸，四面环路净宽均 >= 82px）
+    const blockShapes = [{ w: 36, h: 36 }, { w: 40, h: 20 }, { w: 20, h: 40 }];
+    for (let r = 0; r < ROWS; r += 1) {
+      for (let c = 0; c < COLS; c += 1) {
+        if (Math.random() >= 0.17) continue;
+        const s = blockShapes[Math.floor(Math.random() * blockShapes.length)];
+        const lf = c === 0 ? BORDER_T : c * ROOM + WALL_T / 2;
+        const rf = c === COLS - 1 ? W - BORDER_T : (c + 1) * ROOM - WALL_T / 2;
+        const tf = r === 0 ? BORDER_T : r * ROOM + WALL_T / 2;
+        const bf = r === ROWS - 1 ? H - BORDER_T : (r + 1) * ROOM - WALL_T / 2;
+        const w = Math.min(s.w, (rf - lf) - 164);
+        const h = Math.min(s.h, (bf - tf) - 164);
+        const cx = (lf + rf) / 2;
+        const cy = (tf + bf) / 2;
+        rects.push({ x: cx - w / 2, y: cy - h / 2, w, h });
+      }
+    }
+    return rects;
   }
 
-  function floorCells() {
-    const list = [];
-    for (let ty = 1; ty < GH - 1; ty += 1) {
-      for (let tx = 1; tx < GW - 1; tx += 1) {
-        if (G.walls[ty][tx] === 0) list.push({ tx, ty, x: (tx + 0.5) * TS, y: (ty + 0.5) * TS });
+  function setupArena() {
+    G.obstacles = genArena();
+    G.nav = T.getNav(G.obstacles, W, H);
+    G.walls = G.nav.walls;
+
+    const gw = Math.ceil(W / OV_TS);
+    const gh = Math.ceil(H / OV_TS);
+    const oWalls = [];
+    for (let ty = 0; ty < gh; ty += 1) {
+      const row = new Array(gw);
+      for (let tx = 0; tx < gw; tx += 1) {
+        const x0 = tx * OV_TS;
+        const y0 = ty * OV_TS;
+        let w = 0;
+        for (const r of G.obstacles) {
+          if (Math.min(x0 + OV_TS, r.x + r.w) - Math.max(x0, r.x) > 2 &&
+              Math.min(y0 + OV_TS, r.y + r.h) - Math.max(y0, r.y) > 2) { w = 1; break; }
+        }
+        row[tx] = w;
+      }
+      oWalls.push(row);
+    }
+    G.overview = { walls: oWalls, gw, gh, ts: OV_TS };
+    buildArenaLayer();
+  }
+
+  function spawnCandidates() {
+    const pts = [];
+    for (let r = 0; r < ROWS; r += 1) {
+      for (let c = 0; c < COLS; c += 1) {
+        const cx = c * ROOM + ROOM / 2;
+        const cy = r * ROOM + ROOM / 2;
+        const offsets = [[0, 0]];
+        for (let k = 0; k < 8; k += 1) offsets.push([Math.cos(k * Math.PI / 4) * 58, Math.sin(k * Math.PI / 4) * 58]);
+        for (const [ox, oy] of offsets) {
+          const x = cx + ox;
+          const y = cy + oy;
+          if (!T.blockedCircle(G.obstacles, x, y, TANK_R + 6)) pts.push({ x, y });
+        }
       }
     }
-    return list;
+    return pts;
   }
 
   function farthestSpawns(n) {
-    const cells = floorCells();
+    const cells = spawnCandidates();
     const chosen = [];
-    const firstIdx = Math.floor(Math.random() * cells.length);
-    chosen.push(cells[firstIdx]);
-    while (chosen.length < n) {
+    chosen.push(cells[Math.floor(Math.random() * cells.length)] || { x: W / 2, y: H / 2 });
+    while (chosen.length < n && cells.length) {
       let best = cells[0];
       let bestD = -1;
       for (const c of cells) {
@@ -156,9 +259,13 @@
   }
 
   function randomFloorPos() {
-    const cells = floorCells().filter((c) => !T.wallAt(G.walls, GW, GH, c.tx, c.ty));
-    const c = cells[Math.floor(Math.random() * cells.length)] || { x: W / 2, y: H / 2 };
-    return { x: c.x, y: c.y };
+    for (let i = 0; i < 60; i += 1) {
+      const x = BORDER_T + 26 + Math.random() * (W - (BORDER_T + 26) * 2);
+      const y = BORDER_T + 26 + Math.random() * (H - (BORDER_T + 26) * 2);
+      if (!T.blockedCircle(G.obstacles, x, y, 22)) return { x, y };
+    }
+    const p = T.resolveCircle(W / 2, H / 2, 24, G.obstacles);
+    return { x: p.x, y: p.y };
   }
 
   function makeTank(slot) {
@@ -173,6 +280,9 @@
       x: W / 2,
       y: H / 2,
       angle: 0,
+      vx: 0,
+      vy: 0,
+      stuckT: 0,
       alive: true,
       cooldown: 0,
       mineCd: 0,
@@ -203,7 +313,7 @@
   }
 
   function preparePreview() {
-    G.walls = genMaze();
+    setupArena();
     const lineup = LINEUP[G.mode] || LINEUP.duel;
     G.tanks = lineup.map(makeTank);
     const spawns = farthestSpawns(G.tanks.length);
@@ -259,30 +369,108 @@
   window.addEventListener('keyup', (e) => keys.delete(e.code));
   window.addEventListener('blur', () => keys.clear());
 
-  document.querySelectorAll('#touchPad [data-key]').forEach((btn) => {
-    const k = btn.dataset.key;
-    const down = (e) => {
+  // 模拟方向摇杆（左手任意方向推，右手可同时开火/布雷）
+  const joy = { pointerId: null, dx: 0, dy: 0, mag: 0, angle: 0 };
+  const stickEl = $('moveStick');
+  const knobEl = $('stickKnob');
+
+  function updateJoyFromEvent(e) {
+    if (!stickEl || !knobEl) return;
+    const rect = stickEl.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    let dx = e.clientX - cx;
+    let dy = e.clientY - cy;
+    const maxR = Math.max(30, rect.width * 0.32);
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR) { dx = (dx / dist) * maxR; dy = (dy / dist) * maxR; }
+    const rawMag = Math.min(1, dist / maxR);
+    joy.dx = dx;
+    joy.dy = dy;
+    joy.mag = rawMag < 0.14 ? 0 : (rawMag - 0.14) / (1 - 0.14);
+    if (dist > 2) joy.angle = Math.atan2(dy, dx);
+    knobEl.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+  }
+
+  function resetJoy() {
+    joy.pointerId = null;
+    joy.dx = 0;
+    joy.dy = 0;
+    joy.mag = 0;
+    if (knobEl) knobEl.style.transform = 'translate(0px, 0px)';
+    if (stickEl) stickEl.classList.remove('is-active');
+  }
+
+  if (stickEl) {
+    stickEl.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       Audio().unlock();
-      if (k === 'mine') mineQueued = true;
-      else touchKeys.add(k);
+      if (joy.pointerId !== null) return;
+      joy.pointerId = e.pointerId;
+      try { stickEl.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件无捕获 */ }
+      stickEl.classList.add('is-active');
+      updateJoyFromEvent(e);
+    });
+    stickEl.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== joy.pointerId) return;
+      e.preventDefault();
+      updateJoyFromEvent(e);
+    });
+    const endJoy = (e) => { if (e.pointerId === joy.pointerId) resetJoy(); };
+    stickEl.addEventListener('pointerup', endJoy);
+    stickEl.addEventListener('pointercancel', endJoy);
+    stickEl.addEventListener('lostpointercapture', endJoy);
+  }
+  window.addEventListener('blur', resetJoy);
+
+  let firePointerId = null;
+  document.querySelectorAll('#touchPad [data-key]').forEach((btn) => {
+    const k = btn.dataset.key;
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      Audio().unlock();
+      try { btn.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+      if (k === 'mine') {
+        mineQueued = true;
+        btn.classList.add('is-held');
+        setTimeout(() => btn.classList.remove('is-held'), 160);
+      } else if (k === 'fire') {
+        firePointerId = e.pointerId;
+        touchKeys.add('fire');
+        btn.classList.add('is-held');
+      }
+    });
+    const release = (e) => {
+      if (k === 'fire' && e.pointerId === firePointerId) {
+        firePointerId = null;
+        touchKeys.delete('fire');
+        btn.classList.remove('is-held');
+      }
     };
-    const up = (e) => { e.preventDefault(); touchKeys.delete(k); };
-    btn.addEventListener('pointerdown', down);
-    btn.addEventListener('pointerup', up);
-    btn.addEventListener('pointercancel', up);
-    btn.addEventListener('pointerleave', up);
+    btn.addEventListener('pointerup', release);
+    btn.addEventListener('pointercancel', release);
+    btn.addEventListener('lostpointercapture', release);
   });
 
   function playerAction() {
-    const move = (keys.has('KeyW') || keys.has('ArrowUp') || touchKeys.has('up') ? 1 : 0) -
-      (keys.has('KeyS') || keys.has('ArrowDown') || touchKeys.has('down') ? 1 : 0);
-    const turn = (keys.has('KeyD') || keys.has('ArrowRight') || touchKeys.has('right') ? 1 : 0) -
-      (keys.has('KeyA') || keys.has('ArrowLeft') || touchKeys.has('left') ? 1 : 0);
+    let move = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+    let turn = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+
+    if (joy.mag > 0.01) {
+      const t = G.tanks.find((tk) => tk.slot === 'human' && tk.alive);
+      if (t) {
+        const diff = T.normAngle(joy.angle - t.angle);
+        const ad = Math.abs(diff);
+        turn = ad < 0.03 ? 0 : clamp(diff * 3.2, -1, 1);
+        move = ad < 1.9 ? joy.mag * clamp(Math.cos(diff) + 0.35, 0.35, 1) : joy.mag * 0.32;
+      }
+    }
+
     const fire = keys.has('Space') || keys.has('KeyJ') || keys.has('Enter') || touchKeys.has('fire');
     const mine = mineQueued;
     mineQueued = false;
-    return { move, turn, fire, mine };
+    return { move: clamp(move, -1, 1), turn: clamp(turn, -1, 1), fire, mine };
   }
 
   /* ---------------- 战斗逻辑 ---------------- */
@@ -298,21 +486,28 @@
     const count = activeBulletsOf(t.id);
     if (count >= cap) return;
 
-    t.cooldown = t.rapidTime > 0 ? 0.17 : 0.42;
+    t.cooldown = t.rapidTime > 0 ? 0.17 : 0.4;
     const angles = t.tripleTime > 0 ? [-0.2, 0, 0.2] : [0];
     for (const off of angles) {
       if (activeBulletsOf(t.id) >= cap) break;
       const a = t.angle + off;
-      const bx = t.x + Math.cos(a) * 28;
-      const by = t.y + Math.sin(a) * 28;
+      const dx = Math.cos(a);
+      const dy = Math.sin(a);
+      // 贴墙开炮时把出膛点收在墙面内侧，防止卡进墙里
+      const wallHit = T.raycast(t.x, t.y, dx, dy, 44, G.obstacles);
+      const sd = clamp(wallHit.t - 5.6, 8, 28);
       G.bullets.push({
-        x: bx, y: by,
-        vx: Math.cos(a) * 480,
-        vy: Math.sin(a) * 480,
+        x: t.x + dx * sd,
+        y: t.y + dy * sd,
+        vx: dx * BULLET_SPEED,
+        vy: dy * BULLET_SPEED,
         owner: t.id,
         age: 0,
         bounces: 0,
-        r: 4.4,
+        r: 4.2,
+        armedSelf: false,
+        bounceCd: 0,
+        trail: [],
         dead: false
       });
       t.shots += 1;
@@ -328,9 +523,9 @@
     const own = G.mines.filter((m) => !m.dead && m.owner === t.id).length;
     if (own >= 3) return;
     t.mineCd = 2.2;
-    const mx = t.x - Math.cos(t.angle) * 24;
-    const my = t.y - Math.sin(t.angle) * 24;
-    if (T.blockedCircle(G.walls, GW, GH, TS, mx, my, 8)) return;
+    const mx = t.x - Math.cos(t.angle) * 26;
+    const my = t.y - Math.sin(t.angle) * 26;
+    if (T.blockedCircle(G.obstacles, mx, my, 11)) return;
     G.mines.push({ x: mx, y: my, owner: t.id, arm: 0, life: 16, fuse: -1, dead: false, beepAt: 0 });
     Audio().mineDrop();
   }
@@ -410,35 +605,58 @@
 
   function moveTank(t, act, dt) {
     if (!t.alive) return;
-    const turnSpeed = t.speedTime > 0 ? 3.05 : 2.75;
-    t.angle = T.normAngle(t.angle + act.turn * turnSpeed * dt);
+    const turnSpeed = t.speedTime > 0 ? 3.75 : 3.35;
+    t.angle = T.normAngle(t.angle + clamp(act.turn || 0, -1, 1) * turnSpeed * dt);
 
-    let speed = act.move >= 0 ? act.move * 162 : act.move * 112;
-    if (t.speedTime > 0) speed *= 1.32;
+    const mv = clamp(act.move || 0, -1, 1);
+    let speed = mv >= 0 ? mv * 208 : mv * 132;
+    if (t.speedTime > 0) speed *= 1.28;
 
+    // 速度轻微平滑（起步/换向跟手不肉，消除顿挫）
+    const blend = 1 - Math.exp(-dt * 16);
+    t.vx = (t.vx || 0) + (Math.cos(t.angle) * speed - (t.vx || 0)) * blend;
+    t.vy = (t.vy || 0) + (Math.sin(t.angle) * speed - (t.vy || 0)) * blend;
+
+    const ox = t.x;
+    const oy = t.y;
     const steps = 3;
     for (let i = 0; i < steps; i += 1) {
-      const dx = Math.cos(t.angle) * speed * (dt / steps);
-      const dy = Math.sin(t.angle) * speed * (dt / steps);
-      const nx = t.x + dx;
-      if (!T.blockedCircle(G.walls, GW, GH, TS, nx, t.y, TANK_R)) t.x = nx;
-      const ny = t.y + dy;
-      if (!T.blockedCircle(G.walls, GW, GH, TS, t.x, ny, TANK_R)) t.y = ny;
-    }
-
-    // 坦克之间不重叠
-    for (const o of G.tanks) {
-      if (o === t || !o.alive) continue;
-      const dx = t.x - o.x;
-      const dy = t.y - o.y;
-      const d = Math.hypot(dx, dy);
-      const minD = TANK_R * 2 + 2;
-      if (d > 0.01 && d < minD) {
-        const push = (minD - d) * 0.5;
-        t.x += (dx / d) * push;
-        t.y += (dy / d) * push;
+      t.x += t.vx * (dt / steps);
+      t.y += t.vy * (dt / steps);
+      const res = T.resolveCircle(t.x, t.y, TANK_R, G.obstacles);
+      t.x = res.x;
+      t.y = res.y;
+      if (res.hit) {
+        // 去掉法向速度、保留切向速度：贴墙滑行零摩擦卡顿
+        const vn = t.vx * res.nx + t.vy * res.ny;
+        if (vn < 0) { t.vx -= vn * res.nx; t.vy -= vn * res.ny; }
       }
     }
+
+    // 坦克之间防重叠（推离后再做一次墙面校正，防止贴墙互相挤进墙内抖动）
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (const o of G.tanks) {
+        if (o === t || !o.alive) continue;
+        const dx = t.x - o.x;
+        const dy = t.y - o.y;
+        const d = Math.hypot(dx, dy);
+        const minD = TANK_R * 2 + 1.5;
+        if (d < minD) {
+          const nx = d > 0.01 ? dx / d : Math.cos(t.angle);
+          const ny = d > 0.01 ? dy / d : Math.sin(t.angle);
+          t.x += nx * (minD - d) * 0.55;
+          t.y += ny * (minD - d) * 0.55;
+        }
+      }
+      const rr = T.resolveCircle(t.x, t.y, TANK_R, G.obstacles);
+      t.x = rr.x;
+      t.y = rr.y;
+    }
+
+    const moved = Math.hypot(t.x - ox, t.y - oy);
+    const expect = Math.hypot(Math.cos(t.angle) * speed, Math.sin(t.angle) * speed) * dt;
+    if (Math.abs(mv) > 0.4 && expect > 0.4 && moved < expect * 0.35) t.stuckT = (t.stuckT || 0) + dt;
+    else t.stuckT = Math.max(0, (t.stuckT || 0) - dt * 3);
   }
 
   function applyActionToTank(t, act, dt) {
@@ -463,10 +681,9 @@
   /* ---------------- 内置 / LLM 驱动 ---------------- */
   function botActionFor(t) {
     return T.computeBotAction({
-      walls: G.walls,
-      gw: GW,
-      gh: GH,
-      tileSize: TS,
+      obstacles: G.obstacles,
+      width: W,
+      height: H,
       self: t,
       enemies: G.tanks,
       bullets: G.bullets,
@@ -478,11 +695,12 @@
   }
 
   function buildAsciiLocal() {
-    const grid = G.walls.map((row) => row.map((w) => (w ? '#' : '.')));
+    const ov = G.overview;
+    const grid = ov.walls.map((row) => row.map((w) => (w ? '#' : '.')));
     const put = (x, y, ch) => {
-      const tx = Math.floor(x / TS);
-      const ty = Math.floor(y / TS);
-      if (ty >= 0 && ty < GH && tx >= 0 && tx < GW && grid[ty][tx] !== '#') grid[ty][tx] = ch;
+      const tx = Math.floor(x / ov.ts);
+      const ty = Math.floor(y / ov.ts);
+      if (ty >= 0 && ty < ov.gh && tx >= 0 && tx < ov.gw && grid[ty][tx] !== '#') grid[ty][tx] = ch;
     };
     G.pickups.forEach((p) => put(p.x, p.y, '+'));
     G.mines.forEach((m) => put(m.x, m.y, 'o'));
@@ -557,7 +775,7 @@
 
     const others = G.tanks.filter((x) => x.id !== t.id && x.alive).map((e) => ({ id: e.slot, name: e.label, x: Math.round(e.x), y: Math.round(e.y), shield: !!e.shield }));
     const stateMsg = [
-      `你是坦克动荡迷宫对战中的坦克【${t.name}】。格子坐标范围 x:0..${W}, y:0..${H}，墙为 #。`,
+      `你是坦克对战中的坦克【${t.name}】。战场为开阔大厅+薄墙（通道宽82~220px，炮弹最多反弹${MAX_BOUNCES}次），坐标 x:0..${W}, y:0..${H}。`,
       `你当前位置(${Math.round(t.x)},${Math.round(t.y)})，朝向角 ${t.angle.toFixed(2)} 弧度，存活敌人：${JSON.stringify(others)}`,
       `拾取物 ${G.pickups.length} 个，地雷 ${G.mines.length} 颗，弹道上飞行子弹 ${G.bullets.length} 颗。`,
       '地图（Y人类 D豆包 W是WB A外援，*子弹 o地雷 +道具）：\n' + buildAsciiLocal(),
@@ -601,10 +819,12 @@
       round: G.round,
       roundTimeLeft: G.roundTime,
       targetWins: G.targetWins,
-      walls: G.walls,
-      gw: GW,
-      gh: GH,
-      tileSize: TS,
+      walls: G.overview.walls,
+      gw: G.overview.gw,
+      gh: G.overview.gh,
+      tileSize: G.overview.ts,
+      obstacles: G.obstacles,
+      arena: { w: W, h: H, maxBounces: MAX_BOUNCES },
       tanks: G.tanks.map((t) => ({
         id: t.id, slot: t.slot, name: t.name,
         x: Math.round(t.x * 10) / 10, y: Math.round(t.y * 10) / 10,
@@ -740,6 +960,7 @@
 
   /* ---------------- 回合与比赛 ---------------- */
   function startMatch() {
+    G.maxBounceSeen = 0;
     G.targetWins = Number($('targetWinsSel').value) || 5;
     const lineup = LINEUP[G.mode] || LINEUP.duel;
     G.tanks = lineup.map(makeTank);
@@ -760,7 +981,7 @@
     $('resultModal').hidden = true;
     $('pauseMask').hidden = true;
     G.paused = false;
-    G.walls = genMaze();
+    setupArena();
     G.bullets = [];
     G.mines = [];
     G.pickups = [];
@@ -781,6 +1002,9 @@
       t.x = spawns[i].x;
       t.y = spawns[i].y;
       t.angle = Math.atan2(H / 2 - t.y, W / 2 - t.x);
+      t.vx = 0;
+      t.vy = 0;
+      t.stuckT = 0;
       t.alive = true;
       t.roundKills = 0;
       t.cooldown = 0;
@@ -793,9 +1017,9 @@
       t.invuln = 1.2;
       t.ammo = 5;
       t.llmDirective = null;
-      t.thought = '进入新迷宫';
+      t.thought = '进入新战场';
     });
-    setBanner('第 ' + G.round + ' 局', '迷宫已重排 · 准备战斗');
+    setBanner('第 ' + G.round + ' 局', '宽阔战场已重排 · 准备战斗');
     renderScoreboard();
   }
 
@@ -979,27 +1203,58 @@
     for (const b of G.bullets) {
       if (b.dead) continue;
       b.age += dt;
-      const dist = 480 * dt;
-      const steps = Math.max(1, Math.ceil(dist / 5));
+      b.bounceCd = Math.max(0, (b.bounceCd || 0) - dt);
+      if (b.age > 9) { b.dead = true; continue; }
+
+      const sp = Math.hypot(b.vx, b.vy) || BULLET_SPEED;
+      const dist = sp * dt;
+      const steps = Math.max(1, Math.ceil(dist / 3));
       const sdt = dt / steps;
+
       for (let i = 0; i < steps; i += 1) {
         const nx = b.x + b.vx * sdt;
-        if (T.blockedCircle(G.walls, GW, GH, TS, nx, b.y, b.r)) {
-          b.vx = -b.vx;
-          b.bounces += 1;
-          spawnParticles(b.x, b.y, '#baf8f0', 4, 90, 0.2);
-          Audio().bounce();
-        } else b.x = nx;
-
         const ny = b.y + b.vy * sdt;
-        if (T.blockedCircle(G.walls, GW, GH, TS, b.x, ny, b.r)) {
-          b.vy = -b.vy;
-          b.bounces += 1;
-          spawnParticles(b.x, b.y, '#baf8f0', 4, 90, 0.2);
-          Audio().bounce();
-        } else b.y = ny;
+        let overlaps = false;
+        for (const r of G.obstacles) {
+          if (T.circleRectOverlap(nx, ny, b.r, r)) { overlaps = true; break; }
+        }
 
-        if (b.bounces > 4) { b.dead = true; spawnParticles(b.x, b.y, '#baf8f0', 8, 120, 0.25); break; }
+        if (overlaps) {
+          const res = T.resolveCircle(nx, ny, b.r, G.obstacles);
+          const px = res.x - nx;
+          const py = res.y - ny;
+          const pl = Math.hypot(px, py);
+          const cnx = pl > 1e-4 ? px / pl : res.nx;
+          const cny = pl > 1e-4 ? py / pl : res.ny;
+
+          if (b.bounceCd <= 0) {
+            b.bounces += 1;
+            if (b.bounces > MAX_BOUNCES) {
+              b.dead = true;
+              spawnParticles(nx, ny, '#d9fffb', 12, 150, 0.28);
+              Audio().bounce();
+              break;
+            }
+            const vn = b.vx * cnx + b.vy * cny;
+            if (vn < 0) { b.vx -= 2 * vn * cnx; b.vy -= 2 * vn * cny; }
+            b.bounceCd = 0.025;
+            b.armedSelf = true;
+            G.maxBounceSeen = Math.max(G.maxBounceSeen, b.bounces);
+            spawnParticles(res.x, res.y, '#d9fffb', 5, 110, 0.2);
+            Audio().bounce();
+          }
+          const clean = T.resolveCircle(res.x + cnx * 0.8, res.y + cny * 0.8, b.r, G.obstacles);
+          b.x = clean.x;
+          b.y = clean.y;
+        } else {
+          b.x = nx;
+          b.y = ny;
+        }
+
+        const ownerTank = G.tanks.find((tk) => tk.id === b.owner);
+        if (!b.armedSelf && (b.bounces > 0 || !ownerTank || Math.hypot(b.x - ownerTank.x, b.y - ownerTank.y) > 42)) {
+          b.armedSelf = true;
+        }
 
         // 命中地雷
         for (const m of G.mines) {
@@ -1012,10 +1267,10 @@
         }
         if (b.dead) break;
 
-        // 命中坦克
+        // 命中坦克（炮弹弹出炮膛或反弹后才可能伤到自己）
         for (const t of G.tanks) {
           if (!t.alive) continue;
-          if (t.id === b.owner && b.age < 0.38) continue;
+          if (t.id === b.owner && !b.armedSelf) continue;
           if (Math.hypot(t.x - b.x, t.y - b.y) < TANK_R + b.r) {
             b.dead = true;
             damageTank(t, b.owner, 'bullet');
@@ -1023,6 +1278,11 @@
           }
         }
         if (b.dead) break;
+      }
+
+      if (!b.dead) {
+        b.trail.push({ x: b.x, y: b.y });
+        if (b.trail.length > 10) b.trail.shift();
       }
     }
 
@@ -1147,19 +1407,12 @@
     ctx.save();
     if (G.shake > 0.3) ctx.translate((Math.random() - 0.5) * G.shake, (Math.random() - 0.5) * G.shake);
 
-    // 地面细网格
-    ctx.strokeStyle = 'rgba(92,242,226,0.045)';
-    ctx.lineWidth = 1;
-    for (let x = 0; x <= W; x += 26) {
-      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
-    }
-    for (let y = 0; y <= H; y += 26) {
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
-    }
+    // 静态地面与薄墙一次性预渲染（避免每帧几百次渐变/描边导致卡顿）
+    if (!arenaLayer) buildArenaLayer();
+    if (arenaLayer) ctx.drawImage(arenaLayer, 0, 0, W, H);
 
     drawPickups();
     drawMines();
-    drawWalls();
     drawRings();
     G.tanks.forEach(drawTank);
     drawBullets();
@@ -1171,30 +1424,70 @@
     ctx.restore();
   }
 
-  function drawWalls() {
-    for (let ty = 0; ty < GH; ty += 1) {
-      for (let tx = 0; tx < GW; tx += 1) {
-        if (G.walls[ty][tx] !== 1) continue;
-        const x = tx * TS;
-        const y = ty * TS;
-        // 投影
-        ctx.fillStyle = 'rgba(0,0,0,0.42)';
-        ctx.fillRect(x + 4, y + 5, TS, TS);
-        // 主体
-        const grad = ctx.createLinearGradient(x, y, x + TS, y + TS);
-        grad.addColorStop(0, '#175060');
-        grad.addColorStop(1, '#0d3442');
-        ctx.fillStyle = grad;
-        ctx.fillRect(x, y, TS, TS);
-        // 内亮边
-        ctx.strokeStyle = 'rgba(125,245,236,0.38)';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(x + 2, y + 2, TS - 4, TS - 4);
-        // 高光顶边
-        ctx.fillStyle = 'rgba(160,255,246,0.18)';
-        ctx.fillRect(x + 3, y + 3, TS - 6, 3);
-      }
+  function buildArenaLayer() {
+    if (!G || !G.obstacles || !G.obstacles.length) return;
+    const layer = document.createElement('canvas');
+    layer.width = Math.floor(W * dpr);
+    layer.height = Math.floor(H * dpr);
+    const lc = layer.getContext('2d');
+    lc.scale(dpr, dpr);
+
+    // 地面底色与柔和光晕
+    const bg = lc.createRadialGradient(W * 0.5, H * 0.5, 80, W * 0.5, H * 0.5, W * 0.65);
+    bg.addColorStop(0, '#0a2432');
+    bg.addColorStop(1, '#04111b');
+    lc.fillStyle = bg;
+    lc.fillRect(0, 0, W, H);
+
+    // 地面网格（间距 44px）
+    lc.strokeStyle = 'rgba(92,242,226,0.05)';
+    lc.lineWidth = 1;
+    lc.beginPath();
+    for (let x = 44; x < W; x += 44) { lc.moveTo(x, 0); lc.lineTo(x, H); }
+    for (let y = 44; y < H; y += 44) { lc.moveTo(0, y); lc.lineTo(W, y); }
+    lc.stroke();
+
+    // 房间四角淡淡的战术刻度线，帮助判断宽阔空间尺度
+    lc.strokeStyle = 'rgba(92,242,226,0.08)';
+    lc.setLineDash([4, 10]);
+    lc.beginPath();
+    for (let c = 1; c < COLS; c += 1) { lc.moveTo(c * ROOM, 0); lc.lineTo(c * ROOM, H); }
+    for (let r = 1; r < ROWS; r += 1) { lc.moveTo(0, r * ROOM); lc.lineTo(W, r * ROOM); }
+    lc.stroke();
+    lc.setLineDash([]);
+
+    // 薄墙：投影、金属渐变主体、青色描边与高光
+    const isBorder = (r) => (r.w === W || r.h === H) && (r.x === 0 || r.y === 0 || r.x + r.w === W || r.y + r.h === H);
+    for (const r of G.obstacles) {
+      const rad = isBorder(r) ? 0 : 3;
+      lc.fillStyle = 'rgba(0,0,0,0.48)';
+      lc.beginPath();
+      lc.roundRect(r.x + 3, r.y + 5, r.w, r.h, rad);
+      lc.fill();
+
+      const horiz = r.w >= r.h;
+      const grad = horiz
+        ? lc.createLinearGradient(r.x, r.y, r.x, r.y + r.h)
+        : lc.createLinearGradient(r.x, r.y, r.x + r.w, r.y);
+      grad.addColorStop(0, '#237182');
+      grad.addColorStop(0.45, '#164b5a');
+      grad.addColorStop(1, '#0b2b37');
+      lc.fillStyle = grad;
+      lc.beginPath();
+      lc.roundRect(r.x, r.y, r.w, r.h, rad);
+      lc.fill();
+
+      lc.strokeStyle = 'rgba(135,248,238,0.5)';
+      lc.lineWidth = 1.2;
+      lc.stroke();
+
+      // 顶面亮线
+      lc.fillStyle = 'rgba(190,255,250,0.22)';
+      if (horiz) lc.fillRect(r.x + 2, r.y + 1.5, Math.max(0, r.w - 4), 2);
+      else lc.fillRect(r.x + 1.5, r.y + 2, 2, Math.max(0, r.h - 4));
     }
+
+    arenaLayer = layer;
   }
 
   function drawTank(t) {
@@ -1285,9 +1578,20 @@
     for (const b of G.bullets) {
       const owner = G.tanks.find((t) => t.id === b.owner);
       const col = owner ? owner.color : '#5cf2e2';
-      // 尾迹
-      ctx.strokeStyle = hexA(col, 0.4);
-      ctx.lineWidth = 3;
+      // 尾迹（弹射次数越多尾迹越亮）
+      const tr = b.trail || [];
+      if (tr.length > 1) {
+        for (let i = 1; i < tr.length; i += 1) {
+          ctx.strokeStyle = hexA(col, (i / tr.length) * 0.65);
+          ctx.lineWidth = 1.5 + (i / tr.length) * 2.5;
+          ctx.beginPath();
+          ctx.moveTo(tr[i - 1].x, tr[i - 1].y);
+          ctx.lineTo(tr[i].x, tr[i].y);
+          ctx.stroke();
+        }
+      }
+      ctx.strokeStyle = hexA(col, 0.65);
+      ctx.lineWidth = 3.5;
       ctx.beginPath();
       ctx.moveTo(b.x - b.vx * 0.03, b.y - b.vy * 0.03);
       ctx.lineTo(b.x, b.y);
@@ -1384,13 +1688,16 @@
 
   function drawHudStrip() {
     // 顶部轻量状态条（画在画布内边缘）
-    ctx.fillStyle = 'rgba(3,14,22,0.72)';
-    ctx.fillRect(8, 8, 228, 28);
+    ctx.fillStyle = 'rgba(3,14,22,0.78)';
+    ctx.fillRect(24, 26, 318, 28);
+    ctx.strokeStyle = 'rgba(92,242,226,0.28)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(24, 26, 318, 28);
     ctx.fillStyle = '#8fe6d4';
     ctx.font = '12px "Cascadia Mono", Consolas, monospace';
     ctx.textAlign = 'left';
     const timeStr = G.phase === 'playing' ? Math.ceil(G.roundTime) + 's' : '--';
-    ctx.fillText(`ROUND ${G.round}   TIME ${timeStr}`, 16, 27);
+    ctx.fillText(`ROUND ${G.round}  TIME ${timeStr}  弹射×${MAX_BOUNCES}`, 34, 45);
   }
 
   function renderScoreboard() {
@@ -1402,7 +1709,7 @@
       return `<div class="${cls}" style="--c:${t.color}">
         <div class="sc-top"><span class="sc-name">${t.name}</span><span class="sc-driver ${t.driverLabel === '外部Agent' ? 'ext' : ''}">${t.driverLabel}</span></div>
         <div class="sc-stats"><span class="sc-wins">${t.wins}<small>胜</small></span><span class="sc-kills">${t.kills} 击杀 · ${t.deaths} 阵亡</span><span class="sc-state">${status}</span></div>
-        <div class="sc-thought">${t.slot === 'human' ? 'WASD / 方向键 + Space 开炮' : escapeHtml(t.thought || '')}</div>
+        <div class="sc-thought">${t.slot === 'human' ? (window.matchMedia('(pointer: coarse)').matches ? '左摇杆推方向 · 右钮开火/地雷' : 'WASD / 方向键 + Space 开炮') : escapeHtml(t.thought || '')}</div>
       </div>`;
     }).join('');
   }
@@ -1666,11 +1973,17 @@
       mode: G.mode,
       tanks: G.tanks.map((t) => ({ id: t.id, slot: t.slot, name: t.name, x: Math.round(t.x), y: Math.round(t.y), angle: Math.round(t.angle * 100) / 100, alive: t.alive, wins: t.wins, kills: t.kills, driverLabel: t.driverLabel, thought: t.thought, llm: t.llmDirective })),
       bullets: G.bullets.length,
+      maxBounceSeen: G.maxBounceSeen,
+      maxBounces: MAX_BOUNCES,
+      arenaW: W,
+      arenaH: H,
+      joy: { mag: joy.mag, angle: joy.angle, pointerId: joy.pointerId },
       mines: G.mines.length,
       pickups: G.pickups.length,
       bridgeOnline: bridge.online,
       bridgeAgents: bridge.agents.map((a) => ({ name: a.name, slot: a.slot, ageMs: a.ageMs }))
     }),
+    genArena: () => genArena(),
     setDriver: (slot, m) => { driverMode[slot] = m; refreshDriverStatusText(); },
     setBridgeUrl: (u) => { $('bridgeUrlInput').value = u; },
     connectBridge: (on) => setBridgeEnabled(on),

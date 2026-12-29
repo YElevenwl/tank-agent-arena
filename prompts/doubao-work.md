@@ -13,13 +13,13 @@
    【方案 A：运行配套战术驾驶脚本】
    - 若本机有 D:\1WORKSPACE\tankarena\agents\run-doubao.js ，后台运行： node "D:\1WORKSPACE\tankarena\agents\run-doubao.js"
    - 若没有本地文件，下载 https://raw.githubusercontent.com/YElevenwl/tank-agent-arena/main/agents/run-agent.js 保存为 run-agent.js ，后台运行： node run-agent.js --name "豆包工作" --style aggressive
-   脚本内置迷宫寻路、弹道预判与避弹，会自动循环连接桥。
+   脚本内置宽阔战场寻路、弹道预判与避弹，会自动循环连接桥。
 
    【方案 B：由你（大模型）亲自每秒多次决策】
    - 首次调用 POST http://127.0.0.1:8787/api/join ，Header Content-Type: application/json ，body: {"name":"豆包工作","slot":"doubao"} → 记下返回的 id、token、slot。
    - 之后每 200~350ms 循环调用 POST http://127.0.0.1:8787/api/step ，body 为 {"id":"你的id","token":"你的token","action":{"move":0,"turn":0,"fire":false,"mine":false}} 。
-   - 返回 JSON 包含：you（你的 x,y,angle 弧度,cooldown,ammo,alive,shield）、tanks（敌方数组）、bullets（子弹 x,y,vx,vy）、mines、pickups、walls（二维 0/1 墙数组）、tileSize（每格像素）、ascii（文本地图，#墙 .空地 Y人类 D你 W对手）。
-   - 根据 ascii 与坐标计算下一动作：move 范围 -1..1（正数沿当前 angle 前进、负数倒车）；turn 范围 -1..1（正数 angle 增大=顺时针右转、负数左转）；fire 布尔（开火，炮弹碰墙最多反弹 4 次，小心弹回来自伤！）；mine 布尔（在车尾放地雷，别放在自己脸上）。
+   - 返回 JSON 包含：you（你的 x,y,angle 弧度,cooldown,ammo,alive,shield）、tanks（敌方数组）、bullets（子弹 x,y,vx,vy）、mines、pickups、obstacles（精确墙矩形数组 {x,y,w,h}，薄墙厚 12px，场地 arena.w×arena.h）、walls/tileSize/ascii（44px 粗网格概览图，#墙 .空地 Y人类 D你 W对手）。
+   - 根据 obstacles（精确矩形）或 ascii 与坐标计算下一动作：move 范围 -1..1（正数沿当前 angle 前进、负数倒车）；turn 范围 -1..1（正数 angle 增大=顺时针右转、负数左转）；fire 布尔（开火，炮弹碰墙最多反弹 8 次，小心弹回来自伤！）；mine 布尔（在车尾放地雷，别放在自己脸上）。
    - 若 phase 不是 "playing"（例如倒计时 countdown 或结算），保持小动作等待下一回合。动作有 3.5 秒保鲜期，要持续循环发送。
 
 3. 打开游戏画面（重要）：

@@ -142,10 +142,12 @@ input, select { font-family: inherit; }
   align-items: start;
 }
 
+.arena-wrap { min-width: 0; }
+
 .canvas-shell {
   position: relative;
   width: 100%;
-  aspect-ratio: 1196 / 884;
+  aspect-ratio: 1320 / 880;
   border: 1px solid rgba(92, 242, 226, 0.28);
   background: #05131c;
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), 0 0 50px rgba(92, 242, 226, 0.06);
@@ -391,38 +393,138 @@ kbd {
   background: rgba(92, 242, 226, 0.07);
 }
 
-/* 触控 */
+/* 触控：模拟方向摇杆 + 开火/地雷 */
 .touch-pad {
   display: none;
   justify-content: space-between;
   align-items: center;
-  padding: 14px 8px 4px;
+  padding: 14px 18px 8px;
   user-select: none;
-}
-
-.tp-dpad button, .tp-mine, .tp-shoot {
-  border: 1px solid rgba(92, 242, 226, 0.4);
-  background: rgba(92, 242, 226, 0.1);
-  color: var(--text);
-  border-radius: 8px;
-  font-size: 18px;
+  -webkit-user-select: none;
   touch-action: none;
 }
 
-.tp-dpad button {
-  width: 58px;
-  height: 50px;
+.tp-stick {
+  position: relative;
+  width: 144px;
+  height: 144px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  touch-action: none;
+  cursor: pointer;
+  background: radial-gradient(circle, rgba(92, 242, 226, 0.13) 0%, rgba(10, 36, 48, 0.88) 64%, rgba(5, 20, 30, 0.96) 100%);
+  border: 1.5px solid rgba(92, 242, 226, 0.44);
+  box-shadow: inset 0 0 26px rgba(92, 242, 226, 0.13), 0 8px 28px rgba(0, 0, 0, 0.42);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.tp-dpad > button { display: block; margin: 0 auto 5px; }
-.tp-row { display: flex; gap: 5px; }
+.tp-stick::before {
+  content: '';
+  position: absolute;
+  inset: 27px;
+  border-radius: 50%;
+  border: 1px dashed rgba(92, 242, 226, 0.24);
+  pointer-events: none;
+}
 
-.tp-fire { display: flex; align-items: center; gap: 12px; }
-.tp-mine { width: 58px; height: 58px; border-radius: 50% !important; font-size: 13px !important; }
-.tp-shoot { width: 88px; height: 88px; border-radius: 50% !important; background: rgba(255, 107, 74, 0.25) !important; border-color: var(--coral) !important; font-weight: 700; }
+.tp-stick::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 50% 10%, rgba(92, 242, 226, 0.55) 0 2px, transparent 3px),
+    radial-gradient(circle at 50% 90%, rgba(92, 242, 226, 0.55) 0 2px, transparent 3px),
+    radial-gradient(circle at 10% 50%, rgba(92, 242, 226, 0.55) 0 2px, transparent 3px),
+    radial-gradient(circle at 90% 50%, rgba(92, 242, 226, 0.55) 0 2px, transparent 3px);
+}
 
-@media (pointer: coarse) {
+.tp-stick.is-active {
+  border-color: rgba(92, 242, 226, 0.9);
+  box-shadow: inset 0 0 32px rgba(92, 242, 226, 0.24), 0 0 28px rgba(92, 242, 226, 0.2);
+}
+
+.stick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 58px;
+  height: 58px;
+  margin-left: -29px;
+  margin-top: -29px;
+  border-radius: 50%;
+  pointer-events: none;
+  will-change: transform;
+  background: radial-gradient(circle at 35% 28%, #d9fffb 0%, #5cf2e2 38%, #1f8f98 100%);
+  border: 2px solid rgba(235, 255, 253, 0.9);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4), 0 0 22px rgba(92, 242, 226, 0.45);
+}
+
+.tp-fire { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
+.tp-mine, .tp-shoot {
+  border: 1px solid rgba(92, 242, 226, 0.4);
+  color: var(--text);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tp-mine { width: 60px; height: 60px; border-radius: 50%; font-size: 13px; background: rgba(92, 242, 226, 0.12); }
+.tp-shoot { width: 90px; height: 90px; border-radius: 50%; background: rgba(255, 107, 74, 0.25); border-color: var(--coral); font-weight: 700; font-size: 16px; }
+.tp-shoot.is-held { transform: scale(0.94); background: rgba(255, 107, 74, 0.5); box-shadow: 0 0 26px rgba(255, 107, 74, 0.45); }
+.tp-mine.is-held { background: rgba(92, 242, 226, 0.35); }
+
+@media (pointer: coarse), (max-width: 820px) {
   .touch-pad { display: flex; }
+}
+
+@media (max-width: 480px) {
+  .touch-pad { padding: 10px 12px 6px; }
+  .tp-stick { width: 126px; height: 126px; }
+  .stick-knob { width: 52px; height: 52px; margin-left: -26px; margin-top: -26px; }
+  .tp-fire { gap: 8px; }
+  .tp-mine { width: 54px; height: 54px; font-size: 12px; }
+  .tp-shoot { width: 78px; height: 78px; font-size: 14px; }
+}
+
+/* 手机横屏：整屏一屏放下战场，摇杆与按键悬浮在战场两下角 */
+@media (orientation: landscape) and (max-height: 560px) {
+  .topbar { padding: 6px 12px; }
+  .brand h1 { font-size: 15px; }
+  .brand p { display: none; }
+  .hud-btn { padding: 7px 10px; font-size: 11px; }
+  .layout { padding: 6px 10px 8px; display: block; }
+  .arena-wrap { position: relative; display: flex; flex-direction: column; align-items: center; }
+  .sidebar { display: none; }
+  .canvas-shell {
+    width: auto;
+    max-width: 100%;
+    height: calc(100vh - 62px);
+    max-height: calc(100vh - 62px);
+    aspect-ratio: 1320 / 880;
+    margin: 0 auto;
+  }
+  .touch-pad {
+    position: absolute;
+    bottom: 6px;
+    left: 0;
+    right: 0;
+    margin: 0 auto;
+    width: min(100%, calc((100vh - 62px) * 1.5));
+    z-index: 30;
+    padding: 0 14px;
+    pointer-events: none;
+  }
+  .tp-stick, .tp-fire { pointer-events: auto; }
+  .tp-stick {
+    width: 112px;
+    height: 112px;
+    background: radial-gradient(circle, rgba(92, 242, 226, 0.15) 0%, rgba(6, 24, 34, 0.76) 70%);
+  }
+  .stick-knob { width: 46px; height: 46px; margin-left: -23px; margin-top: -23px; }
+  .tp-fire { gap: 10px; }
+  .tp-mine { width: 50px; height: 50px; background: rgba(8, 30, 40, 0.78); }
+  .tp-shoot { width: 74px; height: 74px; font-size: 14px; background: rgba(255, 107, 74, 0.34); }
 }
 
 /* 弹窗 */

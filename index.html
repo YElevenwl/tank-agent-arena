@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>坦克 Agent 大乱斗 · Tank Trouble × Multi-Agent</title>
-  <meta name="description" content="类坦克动荡迷宫对战：弹射弹道、地雷伏击、道具争夺，支持接入豆包工作、WorkBuddy 等外部 Agent 或豆包大模型 API 进行人机大战。">
+  <meta name="description" content="类坦克动荡宽阔竞技对战：薄墙大厅、8次弹射弹道、地雷伏击、道具争夺，支持接入豆包工作、WorkBuddy 等外部 Agent 或豆包大模型 API 进行人机大战。">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23050d14'/%3E%3Crect x='12' y='26' width='40' height='24' rx='6' fill='none' stroke='%235cf2e2' stroke-width='4'/%3E%3Ccircle cx='32' cy='38' r='8' fill='%235cf2e2'/%3E%3Crect x='29' y='8' width='6' height='24' fill='%235cf2e2'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="assets/css/style.css">
   <script defer src="assets/js/tactics.js"></script>
@@ -45,19 +45,14 @@
         </div>
       </div>
 
-      <!-- 移动端触控板 -->
+      <!-- 移动端模拟摇杆 + 动作键（多点触控互不干扰） -->
       <div class="touch-pad" id="touchPad" aria-label="触屏操作">
-        <div class="tp-dpad">
-          <button type="button" data-key="up" aria-label="前进">▲</button>
-          <div class="tp-row">
-            <button type="button" data-key="left" aria-label="左转">◀</button>
-            <button type="button" data-key="down" aria-label="后退">▼</button>
-            <button type="button" data-key="right" aria-label="右转">▶</button>
-          </div>
+        <div class="tp-stick" id="moveStick" role="application" aria-label="移动方向模拟摇杆：往哪推就往哪开">
+          <div class="stick-knob" id="stickKnob"></div>
         </div>
         <div class="tp-fire">
-          <button type="button" class="tp-mine" data-key="mine">地雷</button>
-          <button type="button" class="tp-shoot" data-key="fire">开火</button>
+          <button type="button" class="tp-mine" data-key="mine" aria-label="放置地雷">地雷</button>
+          <button type="button" class="tp-shoot" data-key="fire" aria-label="开火">开火</button>
         </div>
       </div>
     </section>
@@ -84,10 +79,10 @@
         <div class="keys-grid">
           <span><kbd>W</kbd><kbd>S</kbd> 前进 / 倒车</span>
           <span><kbd>A</kbd><kbd>D</kbd> 左转 / 右转</span>
-          <span><kbd>Space</kbd> / <kbd>J</kbd> 开炮（弹射！）</span>
+          <span><kbd>Space</kbd> / <kbd>J</kbd> 开炮（最多反弹 8 次！）</span>
           <span><kbd>E</kbd> 放置地雷</span>
           <span><kbd>P</kbd> 暂停 · <kbd>R</kbd> 下一局</span>
-          <span>也支持方向键移动 + <kbd>Enter</kbd> 开炮</span>
+          <span>手机：左侧模拟摇杆推方向 + 右侧开火/地雷</span>
         </div>
       </div>
     </aside>
@@ -98,7 +93,7 @@
     <div class="modal">
       <p class="kicker">MULTI-AGENT TANK ARENA</p>
       <h2 class="modal-title">坦克 Agent 大乱斗</h2>
-      <p class="modal-lead">迷宫每局随机重排，炮弹撞墙弹射、可反弹杀敌也会伤到自己。你可以单挑智能体，也可以让 <b>豆包</b>、<b>WorkBuddy</b> 上桌和你三方混战。</p>
+      <p class="modal-lead">宽阔大厅与薄墙每局随机重排，贴墙滑行丝滑不卡，炮弹最多连续弹射 <b>8</b> 次（小心弹回来自伤）。你可以单挑智能体，也可以让 <b>豆包</b>、<b>WorkBuddy</b> 上桌和你三方混战。</p>
 
       <h3 class="sec-title">1. 选择对战模式</h3>
       <div class="mode-grid" id="modeGrid">
@@ -290,13 +285,13 @@
    【方案 A：运行配套战术驾驶脚本】
    - 若本机有 D:\1WORKSPACE\tankarena\agents\run-doubao.js ，后台运行： node "D:\1WORKSPACE\tankarena\agents\run-doubao.js"
    - 若没有本地文件，下载 https://raw.githubusercontent.com/YElevenwl/tank-agent-arena/main/agents/run-agent.js 保存为 run-agent.js ，后台运行： node run-agent.js --name "豆包工作" --style aggressive
-   脚本内置迷宫寻路、弹道预判与避弹，会自动循环连接桥。
+   脚本内置宽阔战场寻路、弹道预判与避弹，会自动循环连接桥。
 
    【方案 B：由你（大模型）亲自每秒多次决策】
    - 首次调用 POST http://127.0.0.1:8787/api/join ，Header Content-Type: application/json ，body: {"name":"豆包工作","slot":"doubao"} → 记下返回的 id、token、slot。
    - 之后每 200~350ms 循环调用 POST http://127.0.0.1:8787/api/step ，body 为 {"id":"你的id","token":"你的token","action":{"move":0,"turn":0,"fire":false,"mine":false}} 。
-   - 返回 JSON 包含：you（你的 x,y,angle 弧度,cooldown,ammo,alive,shield）、tanks（敌方数组）、bullets（子弹 x,y,vx,vy）、mines、pickups、walls（二维 0/1 墙数组）、tileSize（每格像素）、ascii（文本地图，#墙 .空地 Y人类 D你 W对手）。
-   - 根据 ascii 与坐标计算下一动作：move 范围 -1..1（正数沿当前 angle 前进、负数倒车）；turn 范围 -1..1（正数 angle 增大=顺时针右转、负数左转）；fire 布尔（开火，炮弹碰墙最多反弹 4 次，小心弹回来自伤！）；mine 布尔（在车尾放地雷，别放在自己脸上）。
+   - 返回 JSON 包含：you（你的 x,y,angle 弧度,cooldown,ammo,alive,shield）、tanks（敌方数组）、bullets（子弹 x,y,vx,vy）、mines、pickups、obstacles（精确墙体矩形数组 {x,y,w,h}，墙厚 12px，场地 arena.w×arena.h）、walls/tileSize/ascii（44px 粗网格文本地图概览，#墙 .空地 Y人类 D你 W对手）。
+   - 根据 obstacles（精确矩形）或 ascii 与坐标计算下一动作：move 范围 -1..1（正数沿当前 angle 前进、负数倒车）；turn 范围 -1..1（正数 angle 增大=顺时针右转、负数左转）；fire 布尔（开火，炮弹碰墙最多反弹 8 次，小心弹回来自伤！）；mine 布尔（在车尾放地雷，别放在自己脸上）。
    - 若 phase 不是 "playing"（例如倒计时 countdown 或结算），保持小动作等待下一回合。动作有 3.5 秒保鲜期，要持续循环发送。
 
 3. 打开游戏画面（重要）：
@@ -319,8 +314,8 @@
    【方案 B：由你亲自决策循环】
    - POST http://127.0.0.1:8787/api/join ，JSON body {"name":"WorkBuddy","slot":"workbuddy"} 获取 id 与 token。
    - 每 200~350ms 循环 POST http://127.0.0.1:8787/api/step ，body {"id":"...","token":"...","action":{"move":0,"turn":0,"fire":false,"mine":false}} 。
-   - 返回含 you（含 angle 弧度）、tanks（敌人）、bullets（含 vx,vy）、walls（0/1 墙矩阵）、tileSize、ascii 文本地图。
-   - 动作说明：move∈[-1,1] 前进/倒车，turn∈[-1,1]（正数顺时针向右转、负数逆时针向左转），fire 开炮（炮弹撞墙最多反弹 4 次，谨防自伤），mine 布雷。持续循环发送保持控制，phase 非 playing 时发送空动作待机。
+   - 返回含 you（含 angle 弧度）、tanks（敌人）、bullets（含 vx,vy）、obstacles（精确墙矩形 {x,y,w,h}）、arena（场地宽高）、walls/tileSize/ascii（粗网格概览图）。
+   - 动作说明：move∈[-1,1] 前进/倒车，turn∈[-1,1]（正数顺时针向右转、负数逆时针向左转），fire 开炮（炮弹撞墙最多反弹 8 次，谨防自伤），mine 布雷。持续循环发送保持控制，phase 非 playing 时发送空动作待机。
 
 3. 打开游戏画面与回复：
    - 若本地有完整仓库，直接打开桥同源托管页面 http://127.0.0.1:8787/play?autoconnect=1&mode=trio&autostart=1 （自动连桥免授权，可帮我直接在浏览器打开）。
